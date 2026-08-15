@@ -1,5 +1,13 @@
 package br.com.api_pedidos.exception;
 
 
-public class BusinessException {
+/**
+ * Exceção utilizada para representar violações de regras de negócio.
+ */
+public class BusinessException extends RuntimeException {
+
+    public BusinessException(String message) {
+        super(message);
+    }
+
 }
