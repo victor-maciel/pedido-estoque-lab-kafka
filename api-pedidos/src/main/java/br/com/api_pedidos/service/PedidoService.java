@@ -4,8 +4,10 @@ import br.com.api_pedidos.dto.request.PedidoRequest;
 import br.com.api_pedidos.dto.response.PedidoResponse;
 import br.com.api_pedidos.entity.Pedido;
 import br.com.api_pedidos.enums.StatusPedido;
+import br.com.api_pedidos.event.PedidoCriado;
 import br.com.api_pedidos.exception.ResourceNotFoundException;
 import br.com.api_pedidos.mapper.PedidoMapper;
+import br.com.api_pedidos.producer.PedidoProducer;
 import br.com.api_pedidos.repository.PedidoRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -13,8 +15,11 @@ import org.springframework.stereotype.Service;
 import java.time.LocalDateTime;
 import java.util.List;
 
-/**
- * Contém as regras de negócio relacionadas aos pedidos.
+/*
+ * Responsável pelas regras de negócio relacionadas aos pedidos.
+ *
+ * Após criar o pedido no banco, publica um evento no Kafka
+ * para permitir que outros serviços reajam à criação do pedido.
  */
 @Service
 @RequiredArgsConstructor
@@ -22,6 +27,7 @@ public class PedidoService {
 
     private final PedidoRepository pedidoRepository;
     private final PedidoMapper pedidoMapper;
+    private final PedidoProducer pedidoProducer;
 
     /**
      * Cria um novo pedido.
@@ -34,6 +40,15 @@ public class PedidoService {
         pedido.setDataCriacao(LocalDateTime.now());
 
         Pedido pedidoSalvo = pedidoRepository.save(pedido);
+
+        PedidoCriado evento = new PedidoCriado(
+                pedidoSalvo.getId(),
+                pedidoSalvo.getCliente(),
+                pedidoSalvo.getProduto(),
+                pedidoSalvo.getQuantidade()
+        );
+
+        pedidoProducer.enviar(evento);
 
         return pedidoMapper.toResponse(pedidoSalvo);
     }

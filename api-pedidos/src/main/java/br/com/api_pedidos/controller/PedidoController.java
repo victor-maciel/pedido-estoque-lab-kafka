@@ -53,7 +53,7 @@ public class PedidoController {
     public ResponseEntity<PedidoResponse> buscarPorId(
             @PathVariable Long id) {
 
-        return ResponseEntity.ok(
+         return ResponseEntity.ok(
                 pedidoService.buscarPorId(id)
         );
     }
