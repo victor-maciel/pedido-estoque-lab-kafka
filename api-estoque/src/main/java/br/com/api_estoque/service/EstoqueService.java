@@ -3,12 +3,16 @@ package br.com.api_estoque.service;
 import br.com.api_estoque.dto.request.EstoqueRequest;
 import br.com.api_estoque.dto.response.EstoqueResponse;
 import br.com.api_estoque.entity.Estoque;
+import br.com.api_estoque.entity.ProcessamentoPedido;
 import br.com.api_estoque.event.PedidoCriado;
 import br.com.api_estoque.event.PedidoProcessado;
 import br.com.api_estoque.exception.ResourceNotFoundException;
 import br.com.api_estoque.mapper.EstoqueMapper;
 import br.com.api_estoque.repository.EstoqueRepository;
+import br.com.api_estoque.repository.ProcessamentoPedidoRepository;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -18,12 +22,14 @@ import java.util.List;
 /**
  * Contém as regras de negócio relacionadas ao estoque.
  */
+@Slf4j
 @Service
 @RequiredArgsConstructor
 public class EstoqueService {
 
     private final EstoqueRepository estoqueRepository;
     private final EstoqueMapper estoqueMapper;
+    private final ProcessamentoPedidoRepository processamentoRepository;
 
     /**
      * Cadastra um novo produto no estoque.
@@ -94,12 +100,47 @@ public class EstoqueService {
         estoqueRepository.delete(estoque);
     }
 
+    /**
+     * Processa cada pedido uma única vez.
+     */
+    @Transactional // baixa e registro são gravados juntos, ou nenhum dos dois
+    public PedidoProcessado processarPedido(PedidoCriado evento) {
+
+        // 1. Este pedido já foi processado?
+        ProcessamentoPedido anterior = processamentoRepository
+                .findById(evento.getPedidoId())
+                .orElse(null);
+
+        // 2. Se sim, não mexe no saldo e repete a resposta original.
+        if (anterior != null) {
+            log.warn("Pedido {} já processado. Reenviando resultado {}.",
+                    anterior.getPedidoId(), anterior.getStatus());
+
+            return new PedidoProcessado(
+                    anterior.getPedidoId(),
+                    anterior.getStatus(),
+                    anterior.getMotivo());
+        }
+
+        // 3. Se não, aplica a regra de negócio.
+        PedidoProcessado resultado = decidir(evento);
+
+        // 4. Registra que o pedido foi tratado.
+        processamentoRepository.save(new ProcessamentoPedido(
+                resultado.pedidoId(),
+                resultado.status(),
+                resultado.motivo(),
+                LocalDateTime.now()));
+
+        return resultado;
+    }
+
    
     /**
      * Processa um pedido, dá baixa no estoque e devolve o resultado.
      */
-    @Transactional
-    public PedidoProcessado processarPedido(PedidoCriado evento) {
+
+    private PedidoProcessado decidir(PedidoCriado evento) {
 
         // Produto inexistente é uma resposta de negócio, não uma falha.
         Estoque estoque = estoqueRepository
