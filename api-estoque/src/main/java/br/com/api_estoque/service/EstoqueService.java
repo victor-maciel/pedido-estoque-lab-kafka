@@ -4,12 +4,13 @@ import br.com.api_estoque.dto.request.EstoqueRequest;
 import br.com.api_estoque.dto.response.EstoqueResponse;
 import br.com.api_estoque.entity.Estoque;
 import br.com.api_estoque.event.PedidoCriado;
-import br.com.api_estoque.exception.BusinessException;
+import br.com.api_estoque.event.PedidoProcessado;
 import br.com.api_estoque.exception.ResourceNotFoundException;
 import br.com.api_estoque.mapper.EstoqueMapper;
 import br.com.api_estoque.repository.EstoqueRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
 import java.util.List;
@@ -94,36 +95,38 @@ public class EstoqueService {
     }
 
    
-/**
- * Processa um pedido recebido pelo Kafka e realiza a baixa do estoque.
- */
-public void processarPedido(PedidoCriado evento) {
+    /**
+     * Processa um pedido, dá baixa no estoque e devolve o resultado.
+     */
+    @Transactional
+    public PedidoProcessado processarPedido(PedidoCriado evento) {
 
-    // Localiza o produto solicitado no estoque.
-    Estoque estoque = estoqueRepository
-            .findByProdutoIgnoreCase(evento.getProduto())
-            .orElseThrow(() ->
-                    new ResourceNotFoundException(
-                            "Produto não encontrado no estoque: " + evento.getProduto()
-                    )
-            );
+        // Produto inexistente é uma resposta de negócio, não uma falha.
+        Estoque estoque = estoqueRepository
+                .findByProdutoIgnoreCase(evento.getProduto())
+                .orElse(null);
 
-    // Verifica se existe quantidade suficiente para atender ao pedido.
-    if (estoque.getQuantidade() < evento.getQuantidade()) {
-        throw new BusinessException(
-                "Estoque insuficiente para o produto: " + evento.getProduto()
-        );
+        if (estoque == null) {
+            return rejeitar(evento,
+                    "Produto não encontrado no estoque: " + evento.getProduto());
+        }
+
+        if (estoque.getQuantidade() < evento.getQuantidade()) {
+            return rejeitar(evento,
+                    "Estoque insuficiente para o produto: " + evento.getProduto());
+        }
+
+        // Há saldo: dá baixa.
+        estoque.setQuantidade(estoque.getQuantidade() - evento.getQuantidade());
+        estoque.setDataAtualizacao(LocalDateTime.now());
+        estoqueRepository.save(estoque);
+
+        return new PedidoProcessado(evento.getPedidoId(), "APROVADO", null);
     }
 
-    // Subtrai a quantidade solicitada e atualiza a data.
-    estoque.setQuantidade(
-            estoque.getQuantidade() - evento.getQuantidade()
-    );
-
-    estoque.setDataAtualizacao(LocalDateTime.now());
-
-    // Persiste a nova quantidade disponível.
-    estoqueRepository.save(estoque);
-}
+    // Evita repetir a montagem do evento de rejeição.
+    private PedidoProcessado rejeitar(PedidoCriado evento, String motivo) {
+        return new PedidoProcessado(evento.getPedidoId(), "REJEITADO", motivo);
+    }
 
 }
