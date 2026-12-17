@@ -29,3 +29,7 @@ replay_pid*
 #IA
 
 *.md
+
+# A documentação do projeto é versionada (a exceção precisa vir depois da regra acima)
+!docs/
+!docs/*.md
