@@ -4,7 +4,10 @@ import br.com.api_pedidos.event.PedidoCriado;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.kafka.core.KafkaTemplate;
+import org.springframework.kafka.support.SendResult;
 import org.springframework.stereotype.Component;
+
+import java.util.concurrent.CompletableFuture;
 
 @Slf4j
 @Component
@@ -15,21 +18,21 @@ public class PedidoProducer {
      * Producer responsável por publicar eventos de pedidos
      * no tópico Kafka "pedido-criado".
      */
-    private static final String TOPIC = "pedido-criado";
+    public static final String TOPIC = "pedido-criado";
 
     private final KafkaTemplate<String, PedidoCriado> kafkaTemplate;
 
     /**
      * Publica um evento de pedido criado no Kafka.
      *
-     * O envio é assíncrono; o resultado é registrado no log para que
-     * uma falha de publicação não passe despercebida.
+     * O envio é assíncrono; o resultado é registrado no log e o future é
+     * devolvido para o OutboxRelay aguardar a confirmação do broker.
      *
      * @param evento evento contendo os dados do pedido criado
      */
-    public void enviar(PedidoCriado evento) {
+    public CompletableFuture<SendResult<String, PedidoCriado>> enviar(PedidoCriado evento) {
 
-        kafkaTemplate.send(
+        return kafkaTemplate.send(
                 TOPIC,
                 String.valueOf(evento.pedidoId()),
                 evento

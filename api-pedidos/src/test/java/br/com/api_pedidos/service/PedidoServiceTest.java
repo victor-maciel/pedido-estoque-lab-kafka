@@ -6,7 +6,12 @@ import br.com.api_pedidos.event.PedidoProcessado;
 import br.com.api_pedidos.exception.BusinessException;
 import br.com.api_pedidos.exception.ResourceNotFoundException;
 import br.com.api_pedidos.mapper.PedidoMapper;
-import br.com.api_pedidos.producer.PedidoProducer;
+import br.com.api_pedidos.dto.request.PedidoRequest;
+import br.com.api_pedidos.entity.OutboxEvento;
+import br.com.api_pedidos.repository.OutboxEventoRepository;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.mockito.ArgumentCaptor;
+import org.mockito.Spy;
 import br.com.api_pedidos.repository.PedidoRepository;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -24,7 +29,8 @@ import static org.mockito.Mockito.when;
 import static org.mockito.ArgumentMatchers.any;
 
 /**
- * Testa o recebimento do resultado do Estoque (processarResultado).
+ * Testa a criação do pedido (gravação na outbox) e o recebimento
+ * do resultado do Estoque (processarResultado).
  */
 @ExtendWith(MockitoExtension.class)
 class PedidoServiceTest {
@@ -36,7 +42,10 @@ class PedidoServiceTest {
     private PedidoMapper pedidoMapper;
 
     @Mock
-    private PedidoProducer pedidoProducer;
+    private OutboxEventoRepository outboxRepository;
+
+    @Spy
+    private ObjectMapper objectMapper = new ObjectMapper();
 
     @InjectMocks
     private PedidoService pedidoService;
@@ -122,5 +131,27 @@ class PedidoServiceTest {
         assertThatThrownBy(() ->
                 pedidoService.processarResultado(new PedidoProcessado(99L, "APROVADO", null)))
                 .isInstanceOf(ResourceNotFoundException.class);
+    }
+
+    @Test
+    void deveGravarPedidoEEventoNaOutboxSemChamarOKafka() throws Exception {
+
+        PedidoRequest request = new PedidoRequest("Victor", "Mouse", 2);
+        Pedido novo = Pedido.builder().cliente("Victor").produto("Mouse").quantidade(2).build();
+        Pedido salvo = pedidoComStatus(StatusPedido.PENDENTE);
+
+        when(pedidoMapper.toEntity(request)).thenReturn(novo);
+        when(pedidoRepository.save(novo)).thenReturn(salvo);
+
+        pedidoService.criar(request);
+
+        ArgumentCaptor<OutboxEvento> captor = ArgumentCaptor.forClass(OutboxEvento.class);
+        verify(outboxRepository).save(captor.capture());
+
+        OutboxEvento outbox = captor.getValue();
+        assertThat(outbox.getTopico()).isEqualTo("pedido-criado");
+        assertThat(outbox.getChave()).isEqualTo("5");
+        assertThat(outbox.getPublicadoEm()).isNull();
+        assertThat(objectMapper.readTree(outbox.getPayload()).get("pedidoId").asLong()).isEqualTo(5L);
     }
 }

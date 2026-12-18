@@ -87,4 +87,4 @@ Faltar saldo ou produto é um **resultado de negócio**: gera o evento `REJEITAD
 - Nada reprocessa a DLT automaticamente. Hoje a análise e o reenvio são manuais, pelo Kafbat.
 - A idempotência assume que `pedidoId` identifica um único pedido. Se o banco de Pedidos for recriado e os ids recomeçarem, o Estoque tratará pedidos novos como repetidos.
 - O motivo da rejeição não é gravado no pedido, apenas registrado no log. Guardá-lo exigiria uma coluna nova e uma migração.
-- Em Pedidos, o envio de `PedidoCriado` acontece depois de salvar o pedido e não é atômico com ele: se o envio falhar, o pedido fica `PENDENTE` e o erro vai para o log. A solução completa é o padrão *Transactional Outbox*, fora do escopo deste laboratório.
+- Em Pedidos, `PedidoCriado` usa *Transactional Outbox*: `PedidoService.criar` grava o pedido e uma linha em `outbox_eventos` na mesma transação, e o `OutboxRelay` (`@Scheduled`, 1 s) publica no Kafka e só então preenche `publicado_em`. Garantia *pelo menos uma vez*: duplicatas são absorvidas pela idempotência do Estoque. Não há limpeza das linhas antigas nem proteção para várias instâncias (`SKIP LOCKED`).

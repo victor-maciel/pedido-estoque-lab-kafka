@@ -7,7 +7,11 @@ import br.com.api_pedidos.enums.StatusPedido;
 import br.com.api_pedidos.event.PedidoCriado;
 import br.com.api_pedidos.exception.ResourceNotFoundException;
 import br.com.api_pedidos.mapper.PedidoMapper;
+import br.com.api_pedidos.entity.OutboxEvento;
 import br.com.api_pedidos.producer.PedidoProducer;
+import br.com.api_pedidos.repository.OutboxEventoRepository;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import br.com.api_pedidos.repository.PedidoRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -33,11 +37,16 @@ public class PedidoService {
 
     private final PedidoRepository pedidoRepository;
     private final PedidoMapper pedidoMapper;
-    private final PedidoProducer pedidoProducer;
+    private final OutboxEventoRepository outboxRepository;
+    private final ObjectMapper objectMapper;
 
     /**
      * Cria um novo pedido.
+     *
+     * Transactional Outbox: o evento é gravado na tabela outbox_eventos
+     * na mesma transação do pedido; o OutboxRelay o publica no Kafka depois.
      */
+    @Transactional
     public PedidoResponse criar(PedidoRequest request) {
 
         Pedido pedido = pedidoMapper.toEntity(request);
@@ -54,7 +63,12 @@ public class PedidoService {
                 pedidoSalvo.getQuantidade()
         );
 
-        pedidoProducer.enviar(evento);
+        outboxRepository.save(OutboxEvento.builder()
+                .topico(PedidoProducer.TOPIC)
+                .chave(String.valueOf(pedidoSalvo.getId()))
+                .payload(serializar(evento))
+                .criadoEm(LocalDateTime.now())
+                .build());
 
         return pedidoMapper.toResponse(pedidoSalvo);
     }
@@ -154,6 +168,15 @@ public class PedidoService {
         // O motivo ainda não tem coluna no banco, então fica no log.
         log.info("Pedido {} atualizado para {}. Motivo: {}",
                 pedido.getId(), novoStatus, evento.motivo());
+    }
+
+    private String serializar(PedidoCriado evento) {
+        try {
+            return objectMapper.writeValueAsString(evento);
+        } catch (JsonProcessingException e) {
+            // Desfaz a transação: sem evento, o pedido não deve ser salvo.
+            throw new IllegalStateException("Falha ao serializar PedidoCriado", e);
+        }
     }
 
 }
